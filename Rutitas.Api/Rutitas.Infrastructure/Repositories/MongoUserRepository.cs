@@ -1,4 +1,4 @@
-﻿
+
 using MongoDB.Bson;
 using MongoDB.Driver;
 using Rutitas.Application.Exceptions;
@@ -13,6 +13,7 @@ public class MongoUserRepository : IUserRepository
 
     public MongoUserRepository(IMongoDatabase database)
     {
+        ArgumentNullException.ThrowIfNull(database);
         _users = database.GetCollection<User>("users");
     }
 
@@ -42,6 +43,7 @@ public class MongoUserRepository : IUserRepository
         string email,
         CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(email);
         var normalizedEmail = email.Trim().ToLowerInvariant();
 
         return await _users
@@ -57,6 +59,7 @@ public class MongoUserRepository : IUserRepository
         User user,
         CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(user);
         user.Id = ObjectId.GenerateNewId().ToString();
 
         user.Email = user.Email.Trim().ToLowerInvariant();
@@ -75,28 +78,6 @@ public class MongoUserRepository : IUserRepository
         }
     }
 
-    // ========================================
-    // 4. ACTUALIZAR USUARIO COMPLETO
-    // Uso interno controlado
-    // ========================================
-
-    public async Task UpdateAsync(
-        User user,
-        CancellationToken cancellationToken = default)
-    {
-        if (!ObjectId.TryParse(user.Id, out _))
-        {
-            throw new ArgumentException(
-                "Invalid user ID.", nameof(user));
-        }
-
-        user.UpdatedAt = DateTime.UtcNow;
-
-        await _users.ReplaceOneAsync(
-            x => x.Id == user.Id,
-            user,
-            cancellationToken: cancellationToken);
-    }
 
     // ========================================
     // 5. ACTUALIZAR PERFIL PARCIALMENTE

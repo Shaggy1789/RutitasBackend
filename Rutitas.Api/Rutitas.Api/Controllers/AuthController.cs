@@ -1,12 +1,14 @@
-﻿
+
 using System.ComponentModel.DataAnnotations;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.Extensions.Hosting;
 using Microsoft.IdentityModel.Tokens;
 using Rutitas.Application.Exceptions;
 using Rutitas.Application.Interfaces;
@@ -23,19 +25,22 @@ public sealed class AuthController : ControllerBase
     private readonly IPasswordHasher<User> _passwordHasher;
     private readonly IConfiguration _configuration;
     private readonly ILogger<AuthController> _logger;
+    private readonly IHostEnvironment? _environment;
 
     public AuthController(
         IUserRepository users,
         ITokenRevocationRepository revocations,
         IPasswordHasher<User> passwordHasher,
         IConfiguration configuration,
-        ILogger<AuthController> logger)
+        ILogger<AuthController> logger,
+        IHostEnvironment? environment = null)
     {
         _users = users;
         _revocations = revocations;
         _passwordHasher = passwordHasher;
         _configuration = configuration;
         _logger = logger;
+        _environment = environment;
     }
 
     // ========================================
@@ -49,6 +54,7 @@ public sealed class AuthController : ControllerBase
         [FromBody] RegisterRequest request,
         CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(request);
         var errors = new Dictionary<string, string[]>();
 
         var email =
@@ -63,6 +69,23 @@ public sealed class AuthController : ControllerBase
             !new EmailAddressAttribute().IsValid(email))
         {
             errors["email"] = ["Invalid email address."];
+        }
+
+        // The reserved synthetic domain is available only in Testing.
+        // No changes to the existing validation of other email domains.
+        var at = email.LastIndexOf('@');
+        if (at >= 0)
+        {
+            var domain = email[(at + 1)..];
+            var canonical = domain.TrimEnd('.');
+            var synthetic = canonical == "example.test" ||
+                canonical.EndsWith(".example.test", StringComparison.Ordinal);
+            if (synthetic && (domain != "example.test" ||
+                !string.Equals(_environment?.EnvironmentName,
+                    "Testing", StringComparison.OrdinalIgnoreCase)))
+            {
+                errors["email"] = ["Invalid email address."];
+            }
         }
 
         if (password.Length < 12 ||
@@ -170,6 +193,7 @@ public sealed class AuthController : ControllerBase
         [FromBody] LoginRequest request,
         CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(request);
         var email =
             request.Email?.Trim().ToLowerInvariant() ?? "";
 
@@ -375,6 +399,11 @@ public sealed class AuthController : ControllerBase
             new Claim("role", user.Role),
 
             new Claim(
+                "sessionVersion",
+                user.SessionVersion.ToString(
+                    System.Globalization.CultureInfo.InvariantCulture)),
+
+            new Claim(
                 JwtRegisteredClaimNames.Jti,
                 Guid.NewGuid().ToString("N")),
 
@@ -440,12 +469,14 @@ public sealed class AuthController : ControllerBase
 // MODELOS
 // ========================================
 
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record RegisterRequest(
     string? Email,
     string? Password,
     string? DisplayName,
     string? Phone);
 
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record LoginRequest(
     string? Email,
     string? Password);
